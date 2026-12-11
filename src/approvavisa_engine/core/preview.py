@@ -17,6 +17,16 @@ from approvavisa_engine.models.validation import ValidationCheck
 
 logger = logging.getLogger(__name__)
 
+# The Docker image has no Arial, so labels use Pillow's built-in fallback font (Aileron), which has
+# no glyph for these and draws an empty box instead ("51▯51 mm (2▯2 inches)" on every preview until
+# Dec 2026). Plain ASCII reads the same in any font.
+_LABEL_ASCII = str.maketrans({"×": "x", "–": "-", "—": "-", "≤": "<=", "≥": ">="})
+
+
+def drawable_label(text: str) -> str:
+    """Label text that every font the preview may fall back to can draw."""
+    return text.translate(_LABEL_ASCII)
+
 
 class BasePreviewGenerator(ABC):
     """Override to customize preview annotation style."""
@@ -200,6 +210,8 @@ class AnnotatedPreviewGenerator(BasePreviewGenerator):
                 eye_label = f"Augen {eye_mm:.0f} mm"
                 frame_label = f"{doc_w_mm:.0f} × {doc_h_mm:.0f} mm"
                 lh_label = f"{doc_h_mm:.0f} mm"
+        # widthInches from countries.json ("35×45 mm (1.38×1.77 inches)") and the German labels use × and –.
+        head_label, eye_label, frame_label, lh_label = (drawable_label(t) for t in (head_label, eye_label, frame_label, lh_label))
 
         try:
             hb = font_pill.getbbox(head_label)
