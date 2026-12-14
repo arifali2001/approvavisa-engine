@@ -57,7 +57,9 @@ def test_hair_edge_takes_photo_colour_not_black_premultiplied(monkeypatch):
 
     monkeypatch.setattr(rembg, "new_session", lambda *a, **k: object())
     monkeypatch.setattr(rembg, "remove", remove)
-    monkeypatch.setattr(RembgBackgroundEngine, "_portrait_confidence", lambda self, im: np.ones(im.shape[:2]))
+    masks = np.zeros((6, *image.shape[:2]), dtype=np.float32)
+    masks[1] = 1  # Hair throughout the frame.
+    monkeypatch.setattr(RembgBackgroundEngine, '_portrait_confidence', lambda self, im: tuple(masks))
     result = RembgBackgroundEngine().remove_background(image)
     assert calls.get("only_mask") is True
     assert result.success, result.errors

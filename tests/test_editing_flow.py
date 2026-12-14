@@ -34,9 +34,11 @@ def test_background_adapter_preserves_rgb_contract_and_soft_edges(monkeypatch):
     def remove(rgb, **kwargs):
         assert tuple(rgb[0,0]) == (180,140,100), "rembg expects RGB arrays"
         return np.dstack([rgb,np.full((40,40),128,dtype=np.uint8)])
-    monkeypatch.setattr(rembg,'new_session',lambda *args: object())
+    monkeypatch.setattr(rembg,'new_session',lambda *args, **kwargs: object())
     monkeypatch.setattr(rembg,'remove',remove)
-    monkeypatch.setattr(RembgBackgroundEngine,'_portrait_confidence',lambda self,image: np.ones(image.shape[:2],dtype=float))
+    masks = np.zeros((6, *image.shape[:2]), dtype=np.float32)
+    masks[1] = 1  # Hair throughout the frame.
+    monkeypatch.setattr(RembgBackgroundEngine, '_portrait_confidence', lambda self, im: tuple(masks))
     result = RembgBackgroundEngine().remove_background(image)
     assert result.success, result.errors
     assert np.allclose(result.image[20,20],(177,197,217),atol=1), result.image[20,20]

@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 # Bump when the preparation pipeline changes, so results of an older engine are never served.
 PIPELINE_VERSION = "2026-11-14.1"
+MATTE_VERSION = b"portrait-matte-v1"
 
 
 def enabled() -> bool:
@@ -38,6 +39,10 @@ def enabled() -> bool:
 def make_key(image: np.ndarray, spec: Any, **options: Any) -> str:
     h = hashlib.sha256()
     h.update(PIPELINE_VERSION.encode())
+    if options.get("remove_background") and (
+        not getattr(spec, "preserve_original", False) or getattr(spec, "allow_background_replacement", False)
+    ):
+        h.update(MATTE_VERSION)
     h.update(str(image.shape).encode() + str(image.dtype).encode())
     h.update(np.ascontiguousarray(image).tobytes())
     h.update(spec.model_dump_json().encode() if hasattr(spec, "model_dump_json") else repr(spec).encode())

@@ -18,6 +18,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
+from approvavisa_engine.core import matting
 from approvavisa_engine.core.image_utils import ciede2000_delta_e, hex_to_rgb, rgb_to_lab
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ class RembgBackgroundEngine(BaseBackgroundEngine):
         return self._session
 
     def _portrait_confidence(self, image):
-        """A person-specific mask prevents general-object matting from keeping scenery."""
+        """Keep the six semantic masks on a bounded grid for the portrait prior."""
         import mediapipe as mp
         from approvavisa_engine.core.crown_detector import _ensure_model
         if self._portrait_segmenter is None:
@@ -111,11 +112,18 @@ class RembgBackgroundEngine(BaseBackgroundEngine):
             self._portrait_segmenter = mp.tasks.vision.ImageSegmenter.create_from_options(
                 mp.tasks.vision.ImageSegmenterOptions(base_options=mp.tasks.BaseOptions(model_asset_path=model),
                     output_confidence_masks=True))
+        # The network sees 256 square pixels. Avoid six full-size float masks
+        # on a 12 MP fallback while retaining enough samples at the boundary.
+        h, w = image.shape[:2]
+        scale = min(1.0, 640 / max(h, w))
+        if scale < 1:
+            image = cv2.resize(image, (max(1, round(w * scale)), max(1, round(h * scale))),
+                               interpolation=cv2.INTER_AREA)
         result = self._portrait_segmenter.segment(mp.Image(image_format=mp.ImageFormat.SRGB,
             data=cv2.cvtColor(image, cv2.COLOR_BGR2RGB)))
         if len(result.confidence_masks) != 6:
             raise ValueError("Portrait segmentation returned an invalid mask")
-        return np.squeeze(1.0 - result.confidence_masks[0].numpy_view().copy())
+        return tuple(m.numpy_view().reshape(image.shape[:2]).copy() for m in result.confidence_masks)
 
     def _refine_alpha(self, image: np.ndarray, alpha: np.ndarray) -> np.ndarray:
         """Multi-stage alpha refinement for production-quality edges.
@@ -301,28 +309,21 @@ class RembgBackgroundEngine(BaseBackgroundEngine):
                 alpha_raw = np.ones(output.shape[:2], dtype=np.uint8) * 255
             if alpha_raw.shape != image.shape[:2]:
                 alpha_raw = cv2.resize(alpha_raw, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_LINEAR)
-            bgr = image
-
-            # Production refinement pipeline
-            person_confidence = self._portrait_confidence(image)
-            person_alpha = np.clip((person_confidence - 0.25) / 0.5, 0, 1)
-            alpha_raw = np.minimum(alpha_raw, (person_alpha * 255).astype(np.uint8))
-            alpha_refined = self._refine_alpha(image, alpha_raw)
-
-            # Defringe: remove dark edge contamination
-            bg_color_bgr = np.array(bg_color[::-1], dtype=np.float32)  # RGB -> BGR
-            # rembg returns straight source RGB, not premultiplied foreground.
-            # Un-premultiplying it against the new backdrop creates dark halos, so instead the edge pixels'
-            # true foreground colour is estimated (removes the old wall's tint from hair edges).
-            bgr_clean = self._estimate_foreground(bgr, alpha_refined)
-
-            # Final alpha compositing
-            alpha_f = alpha_refined.astype(np.float32) / 255.0
-            alpha_3 = np.stack([alpha_f] * 3, axis=-1)
-
-            bg = np.full(bgr.shape, bg_color[::-1], dtype=np.float32)  # RGB -> BGR
-            composite = bgr_clean * alpha_3 + bg * (1.0 - alpha_3)
-            result.image = np.clip(composite, 0, 255).astype(np.uint8)
+            prior = matting.portrait_prior(self._portrait_confidence(image))
+            model = matting.combine(alpha_raw, prior[0], prior[1])
+            target = np.asarray(bg_color[::-1], dtype=np.float32)
+            matte = matting.wall_matte(image, alpha_raw, prior, model, target)
+            if matte is not None:
+                result.image, alpha_refined = matte
+            else:
+                # In a room the colour behind a strand is unknown. Refine the
+                # model matte and estimate clean foreground colours instead.
+                alpha_refined = self._refine_alpha(image, model)
+                clean = self._estimate_foreground(image, alpha_refined)
+                clean -= target
+                clean *= alpha_refined[:, :, None].astype(np.float32) / 255
+                clean += target
+                result.image = np.clip(clean, 0, 255).astype(np.uint8)
             result.mask = (alpha_refined > 127).astype(np.uint8) * 255
             result.alpha = alpha_refined
             result.success = True
