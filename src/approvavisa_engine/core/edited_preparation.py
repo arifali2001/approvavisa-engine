@@ -40,5 +40,5 @@ def prepare_edited_photo(image, country, document_type, spec, processor, validat
     if spec.preserve_original and not spec.allow_background_replacement:
         audit.processingWarnings.append("This application route requires an original photo. The edited version is available to download, but this route does not accept background replacement.")
     audit.retakeCoaching = list(dict.fromkeys(c.feedback for c in audit.checks if not c.passed and c.feedback))
-    result.update(encoded_image=encoded_b64, audit=audit)
+    result.update(encoded_image=encoded_b64, audit=audit, original_audit=original)
     return result

@@ -26,9 +26,22 @@ from approvavisa_engine.core.photo_processor import BasePhotoProcessor
 from approvavisa_engine.core.preview import BasePreviewGenerator
 from approvavisa_engine.core.spec_registry import BaseSpecRegistry
 from approvavisa_engine.core.validator import BaseValidator
-from approvavisa_engine.models.validation import ValidationResult
+from approvavisa_engine.models.validation import OriginalAssessment, ValidationResult
 
 logger = logging.getLogger(__name__)
+
+
+def _snapshot_original(result):
+    """The upload's own audit for the response, or None.
+
+    Auxiliary output for the free checkers: it must never fail or change a validation, so anything
+    unexpected (such as a partial result) just leaves the field empty.
+    """
+    try:
+        return OriginalAssessment.of(result)
+    except Exception:
+        logger.warning("Could not snapshot the original photo's assessment", exc_info=True)
+        return None
 
 router = APIRouter()
 
@@ -111,9 +124,13 @@ def _validate_sync(
             crown = crown_detector.detect_crown(clean)
             specimen = preview_gen.generate_preview_specimen(clean, doc_spec, face, crown, locale=request.preview_locale)
             audit.preview_image = encode_image_base64(specimen, dpi=doc_spec.dpi)
+            original_audit = prepared.get("original_audit")
+            if original_audit is not None:
+                audit.originalAssessment = _snapshot_original(original_audit)
             return audit
         failed = validator.validate(image=image, country_code=country.code, document_type=request.document_type,
             doc_spec=doc_spec, country_name=country.name, country_flag=country.flag)
+        failed.originalAssessment = _snapshot_original(failed)
         failed.compliant = False
         failed.certificateId = ""
         failed.retakeCoaching = [prepared.get("message", "Photo preparation failed. Please retry.")]
@@ -128,6 +145,7 @@ def _validate_sync(
             country_name=country.name,
             country_flag=country.flag,
         )
+        original = _snapshot_original(result)
 
         draft_only = not (result.compliant or getattr(result, "preparable", False))
         if draft_only:
@@ -136,6 +154,7 @@ def _validate_sync(
             draft_failures = {"bg_uniformity", "head_ratio", "eye_alignment", "horizontal_centering", "crown_clearance", "aspect_ratio"}
             failed_ids = {c.id for c in result.checks if not c.passed}
             if not doc_spec.preserve_original or not failed_ids or not failed_ids <= draft_failures:
+                result.originalAssessment = original
                 return result
 
         # A failed audit may show a clearly marked draft, never a certified specimen.
@@ -154,6 +173,7 @@ def _validate_sync(
                     result.compliant = False
                     result.certificateId = ""
                     result.retakeCoaching = [str(error)]
+                    result.originalAssessment = original
                     return result
                 clean_processed = decode_base64_image(base64.b64encode(encoded).decode("ascii"))
                 output_audit = validator.validate(
@@ -173,9 +193,11 @@ def _validate_sync(
                     if output_audit.retakeCoaching and output_audit.checks:
                         output_audit.retakeCoaching = [c.feedback for c in sorted(output_audit.checks, key=lambda c: c.id != "bg_uniformity") if not c.passed and c.feedback]
                     output_audit.retakeCoaching.append("Draft crop only. The original background is preserved; this passport route requires a plain white backdrop.")
+                    output_audit.originalAssessment = original
                     return output_audit
                 if not output_audit.compliant:
                     output_audit.certificateId = ""
+                    output_audit.originalAssessment = original
                     return output_audit
                 # Show the prepared photo's measurements, not the uncropped upload's.
                 result = output_audit
@@ -205,6 +227,7 @@ def _validate_sync(
             logger.exception("Photo preparation failed during validation")
             raise HTTPException(status_code=503, detail="Photo preparation is unavailable. Retry before checkout.") from proc_err
 
+        result.originalAssessment = original
         return result
     except HTTPException:
         raise

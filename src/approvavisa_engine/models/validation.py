@@ -70,6 +70,36 @@ class MetricsInfo(BaseModel):
     aspectRatio: float
 
 
+class OriginalAssessment(BaseModel):
+    """The audit of the photo exactly as uploaded, before any crop or background change.
+
+    When the engine prepares a photo, the top-level checks of ValidationResult describe the prepared
+    photo. This keeps the upload's own result next to it so a free checker can tell the visitor what
+    is wrong with *their* photo. Read-only output: nothing here changes how photos are processed.
+    """
+
+    compliant: bool
+    preparable: bool = False
+    manualReviewRequired: List[str] = []
+    score: float
+    metrics: MetricsInfo
+    checks: List[ValidationCheck]
+    retakeCoaching: List[str]
+
+    @classmethod
+    def of(cls, result: "ValidationResult") -> "OriginalAssessment":
+        """Snapshot a validator result. Copies the checks so later edits to the result can't leak in."""
+        return cls(
+            compliant=result.compliant,
+            preparable=result.preparable,
+            manualReviewRequired=list(result.manualReviewRequired),
+            score=result.score,
+            metrics=result.metrics.model_copy(),
+            checks=[check.model_copy() for check in result.checks],
+            retakeCoaching=list(result.retakeCoaching),
+        )
+
+
 class ValidationResult(BaseModel):
     """Complete validation result — matches the frontend TypeScript interface."""
 
@@ -88,4 +118,6 @@ class ValidationResult(BaseModel):
     preview_image: Optional[str] = None
     backgroundReplaced: bool = False
     processingWarnings: List[str] = []
+    # The upload's own audit (see OriginalAssessment). Optional and additive: older clients ignore it.
+    originalAssessment: Optional[OriginalAssessment] = None
 
