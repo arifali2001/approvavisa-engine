@@ -23,6 +23,10 @@ from approvavisa_engine.core.image_utils import ciede2000_delta_e, hex_to_rgb, r
 
 logger = logging.getLogger(__name__)
 
+# Share of the portrait that may stay see-through on a patterned wall before ISNet looks again.
+# The paid order with vanished hair measured 1.2 %; of 31 sample portraits one is above (a hand holding a phone).
+SECOND_LOOK_SHARE = 0.005
+
 
 @dataclass
 class BackgroundAnalysisResult:
@@ -124,6 +128,27 @@ class RembgBackgroundEngine(BaseBackgroundEngine):
         if len(result.confidence_masks) != 6:
             raise ValueError("Portrait segmentation returned an invalid mask")
         return tuple(m.numpy_view().reshape(image.shape[:2]).copy() for m in result.confidence_masks)
+
+    def _second_look(self, image: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+        """Run ISNet once more with a margin at the sides and keep what either pass found.
+
+        ISNet drops hair and scarves that touch the side of the frame on a patterned wall. The margin moves them
+        away from the edge. Alone this pass is not better on average (it was worse on 18 of 60 test cases), so it
+        may only add. The person model still gates it afterwards. Any failure keeps the first pass.
+        """
+        try:
+            from rembg import remove
+
+            h, w = image.shape[:2]
+            pad = int(0.15 * w)
+            wide = cv2.copyMakeBorder(image, 0, 0, pad, pad, cv2.BORDER_REPLICATE)
+            again = np.asarray(remove(cv2.cvtColor(wide, cv2.COLOR_BGR2RGB), session=self._get_session(), only_mask=True))
+            if again.shape != wide.shape[:2]:
+                raise ValueError(f"unexpected mask shape {again.shape}")
+            return cv2.max(alpha, np.ascontiguousarray(again[:, pad:pad + w]).astype(np.uint8))
+        except Exception as e:
+            logger.warning(f"second look skipped: {e}")
+            return alpha
 
     def _refine_alpha(self, image: np.ndarray, alpha: np.ndarray) -> np.ndarray:
         """Multi-stage alpha refinement for production-quality edges.
@@ -316,6 +341,10 @@ class RembgBackgroundEngine(BaseBackgroundEngine):
             if matte is not None:
                 result.image, alpha_refined = matte
             else:
+                missing = matting.see_through(prior[0], model)
+                if missing > SECOND_LOOK_SHARE:
+                    model = matting.combine(self._second_look(image, alpha_raw), prior[0], prior[1])
+                    logger.info(f"cutout: second look, see-through {missing:.2%} -> {matting.see_through(prior[0], model):.2%}")
                 # In a room the colour behind a strand is unknown. Refine the
                 # model matte and estimate clean foreground colours instead.
                 alpha_refined = self._refine_alpha(image, model)

@@ -47,8 +47,14 @@ def portrait_prior(masks):
     # rescue hair/headwear interiors so a blurry class boundary stays soft.
     apparel = np.clip((clothes - .48) / .37, 0, 1)
     detail = np.maximum.reduce((face, hair, skin, other))
-    interior = cv2.erode(detail, np.ones((2 * radius + 1,) * 2, np.uint8))
+    kernel = np.ones((2 * radius + 1,) * 2, np.uint8)
+    interior = cv2.erode(detail, kernel)
     rescue = np.maximum(apparel, np.clip((interior - .72) / .25, 0, 1))
+    # A single class rarely tops .92, which left hair ISNet had missed ~80 % opaque, and eroding
+    # class by class cut a see-through seam between hair (or a headscarf) and the face. Away from
+    # the outline all classes together decide, and those pixels are fully opaque.
+    whole = cv2.erode(person, kernel)
+    rescue = np.maximum(rescue, np.clip((whole - .8) / .15, 0, 1))
     return person, rescue * support, clothes * support
 
 
@@ -62,6 +68,12 @@ def combine(isnet, person, rescue):
     if person.min() < .9:
         alpha = cv2.max(alpha, cv2.resize((rescue * 255).astype(np.uint8), size))
     return alpha
+
+
+def see_through(person, alpha):
+    """Share of the portrait (0..1) the person model is sure of but the matte leaves mostly transparent."""
+    small = cv2.resize(alpha, person.shape[::-1], interpolation=cv2.INTER_AREA)
+    return float(((person > .8) & (small < 130)).sum() / max(1, int((person > .5).sum())))
 
 
 def _fill(image, samples, radius):

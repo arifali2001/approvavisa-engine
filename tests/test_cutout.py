@@ -137,3 +137,111 @@ def test_skin_toned_wall_does_not_punch_holes_in_ears(scene):
     isnet[145:194, 80:96] = 255
     masks[3, 145:194, 80:96] = .95
     assert cut().alpha[153:184, 85:94].min() > 245
+
+
+@pytest.fixture
+def patterned(scene):
+    """Hair (class 1) from the face to the right frame edge on a brick-like wall; ISNet finds it only half opaque."""
+    image, isnet, masks, cut = scene
+    rng = np.random.default_rng(7)
+    wall = isnet == 0
+    image[wall] = np.kron(rng.integers(40, 220, (40, 32, 3)), np.ones((10, 10, 1), int)).astype(np.uint8)[wall]
+    hair = np.s_[70:290, 224:316]
+    image[hair] = (30, 38, 46)
+    isnet[hair] = 110
+    masks[1][hair] = .91  # the segmenter is sure it's the person, but no single class reaches 1
+    masks[4][hair] = .06
+    return image, isnet, masks, cut
+
+
+def _count_passes(monkeypatch, first, second):
+    """rembg stub: `first` for the photo itself, `second` for the pass with a margin."""
+    import rembg
+
+    calls = []
+
+    def remove(img, *a, **kw):
+        calls.append(img.shape[:2])
+        if img.shape[:2] == first.shape:
+            return first
+        pad = (img.shape[1] - first.shape[1]) // 2
+        if isinstance(second, Exception):
+            raise second
+        return np.pad(second, ((0, 0), (pad, pad)))
+
+    monkeypatch.setattr(rembg, "remove", remove)
+    return calls
+
+
+def test_hair_missed_on_a_patterned_wall_is_fully_opaque(patterned):
+    image, _, _, cut = patterned
+    r = cut()
+    assert r.alpha[90:270, 236:304].min() >= 250
+    assert np.abs(r.image[90:270, 236:304].astype(int) - image[90:270, 236:304]).max() <= 6
+
+
+def test_no_see_through_seam_between_face_and_hair(patterned):
+    _, _, _, cut = patterned
+    assert cut().alpha[90:270, 214:236].min() >= 250
+
+
+def test_headscarf_missed_on_a_patterned_wall_is_kept(patterned):
+    _, _, masks, cut = patterned
+    masks[5] = masks[1]
+    masks[1] = 0
+    assert cut().alpha[90:270, 214:304].min() >= 250
+
+
+def test_wall_beside_the_hair_is_still_removed(patterned):
+    _, _, _, cut = patterned
+    r = cut()
+    assert not r.alpha[310:390, 240:].any()
+    assert (r.image[:50] == 244).all()
+
+
+def test_second_look_adds_the_outer_hair(patterned, monkeypatch):
+    image, isnet, masks, cut = patterned
+    masks[1, 70:290, 224:316] = .85  # sure enough to miss it, not sure enough to restore it alone
+    masks[4, 70:290, 224:316] = 0
+    isnet[70:290, 224:316] = 40
+    better = isnet.copy()
+    better[70:290, 224:316] = 250
+    calls = _count_passes(monkeypatch, isnet, better)
+    r = cut()
+    assert len(calls) == 2 and calls[1][1] > calls[0][1]
+    assert r.alpha[90:270, 236:304].min() >= 240
+
+
+def test_second_look_cannot_remove_or_bring_in_scenery(patterned, monkeypatch):
+    _, isnet, masks, cut = patterned
+    masks[1, 70:290, 224:316] = .85
+    masks[4, 70:290, 224:316] = 0
+    isnet[70:290, 224:316] = 40
+    other = np.zeros_like(isnet)  # finds nothing of the person, but thinks the wall on the left is interesting
+    other[:, :60] = 255
+    _count_passes(monkeypatch, isnet, other)
+    r = cut()
+    assert r.alpha[70:290, 100:220].min() >= 250
+    assert not r.alpha[:, :60].any()
+
+
+def test_second_look_failure_keeps_the_first_result(patterned, monkeypatch):
+    _, isnet, masks, cut = patterned
+    masks[1, 70:290, 224:316] = .85
+    masks[4, 70:290, 224:316] = 0
+    isnet[70:290, 224:316] = 40
+    calls = _count_passes(monkeypatch, isnet, RuntimeError("no memory"))
+    r = cut()  # cut() asserts success
+    assert len(calls) == 2
+    assert r.alpha[70:290, 100:220].min() >= 250
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_good_cutouts_need_no_second_look(scene, monkeypatch, busy):
+    image, isnet, _, cut = scene
+    if busy:
+        wall = isnet == 0
+        image[wall] = np.random.default_rng(5).integers(0, 256, image.shape).astype(np.uint8)[wall]
+    calls = _count_passes(monkeypatch, isnet, isnet)
+    cut()
+    assert len(calls) == 1

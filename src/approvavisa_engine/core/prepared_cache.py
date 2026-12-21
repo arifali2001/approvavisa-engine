@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 # Bump when the preparation pipeline changes, so results of an older engine are never served.
 PIPELINE_VERSION = "2026-11-14.1"
-MATTE_VERSION = b"portrait-matte-v1"
+MATTE_VERSION = b"portrait-matte-v2"
 
 
 def enabled() -> bool:
