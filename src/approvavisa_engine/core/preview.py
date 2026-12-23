@@ -172,6 +172,8 @@ class AnnotatedPreviewGenerator(BasePreviewGenerator):
             doc_h_mm = doc_h_in * 25.4
             doc_w_mm = doc_w_in * 25.4
 
+        eye_ratio = 0.56 if doc_spec.eye_line_from_top is None else 1 - doc_spec.eye_line_from_top
+
         import re
         ratio_min = doc_spec.face_height_ratio_min
         ratio_max = doc_spec.face_height_ratio_max
@@ -191,7 +193,7 @@ class AnnotatedPreviewGenerator(BasePreviewGenerator):
             head_label = f"{head_val:.2f}in ({min_in:.2f}-{max_in:.2f}in)"
 
             eye_val = ((h - eye_y) / h) * doc_h_in
-            eye_target = doc_h_in * 0.56
+            eye_target = doc_h_in * eye_ratio
             eye_label = f"{eye_val:.2f}in ({eye_target:.2f}in)"
 
             frame_label = doc_spec.width_inches or f"{doc_w_in:.1f}x{doc_h_in:.1f} in ({doc_w_mm:.0f}x{doc_h_mm:.0f}mm)"
@@ -202,7 +204,7 @@ class AnnotatedPreviewGenerator(BasePreviewGenerator):
             min_head = int(ratio_min * doc_h_mm)
             max_head = int(ratio_max * doc_h_mm)
             head_label = f"{head_mm:.0f}mm ({min_head}-{max_head}mm)"
-            eye_label = f"{eye_mm:.0f}mm ({int(doc_h_mm * 0.56)}mm)"
+            eye_label = f"{eye_mm:.0f}mm ({int(doc_h_mm * eye_ratio)}mm)"
             frame_label = f"{doc_w_mm:.0f}x{doc_h_mm:.0f}mm"
             lh_label = f"{doc_h_mm:.0f}mm"
             if german:

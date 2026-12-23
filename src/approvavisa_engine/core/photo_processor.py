@@ -251,7 +251,7 @@ class StandardPhotoProcessor(BasePhotoProcessor):
         aspect = (doc_spec.digital_width_px / doc_spec.digital_height_px) if doc_spec.digital_width_px and doc_spec.digital_height_px else float(doc_spec.width) / float(doc_spec.height)
         crop_h = int(face_h / target_head_ratio)
         max_crop_h = min(h, int(w / aspect))
-        if crop_h > max_crop_h and face_h / max_crop_h <= max_pct:
+        if crop_h > max_crop_h and (doc_spec.fit_source_frame or face_h / max_crop_h <= max_pct):
             crop_h = max_crop_h
         crop_w = int(crop_h * aspect)
 
@@ -262,7 +262,8 @@ class StandardPhotoProcessor(BasePhotoProcessor):
 
         # Eye line elevation: ICAO standard is 56-58% from bottom (42-44% from top)
         eye_y = face_result.eye_midpoint[1]
-        desired_eye_y_from_top = int(crop_h * 0.431)
+        eye_line = 0.431 if doc_spec.eye_line_from_top is None else doc_spec.eye_line_from_top
+        desired_eye_y_from_top = int(crop_h * eye_line)
         crop_y = (crown_y - crop_y_from_crown) if doc_spec.preserve_original else eye_y - desired_eye_y_from_top
 
         # ── 5. True Visual Head Centering ──

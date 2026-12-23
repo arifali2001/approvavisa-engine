@@ -76,6 +76,8 @@ class JSONSpecRegistry(BaseSpecRegistry):
                         eye_height_min=d.get("eyeHeightMin"),
                         eye_height_max=d.get("eyeHeightMax"),
                         editing_policy=d.get("editingPolicy", "unverified"),
+                        eye_line_from_top=d.get("eyeLineFromTop"),
+                        fit_source_frame=d.get("fitSourceFrame", False),
                         face_height_ratio_min=d.get("faceHeightRatioMin", d.get("face_height_ratio_min")),
                         face_height_ratio_max=d.get("faceHeightRatioMax", d.get("face_height_ratio_max")),
                     )

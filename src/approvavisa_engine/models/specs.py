@@ -44,6 +44,11 @@ class DocumentSpec(BaseModel):
     eye_height_min: Optional[float] = None
     eye_height_max: Optional[float] = None
     editing_policy: str = "unverified"
+    # Where the eyes sit, as a fraction of the photo's height from the top. None = the ICAO default (0.431).
+    eye_line_from_top: Optional[float] = None
+    # Formats that show the chest: when the upload stops short of it, crop tighter instead of painting backdrop
+    # beside or below a cut-off body. The head-size check then reports that the picture was taken too close.
+    fit_source_frame: bool = False
 
 
 

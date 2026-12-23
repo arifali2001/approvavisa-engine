@@ -4,6 +4,9 @@ from pathlib import Path
 
 from approvavisa_engine.core.spec_registry import JSONSpecRegistry
 
+# Added after the snapshot. Everything in the snapshot must still match it, in the same order.
+ADDED = {("IE", "Passport (head to chest)")}
+
 
 def test_every_document_matches_main():
     # Keep the snapshot independent of Git so the test also runs in a shallow checkout.
@@ -16,6 +19,7 @@ def test_every_document_matches_main():
              faceHeightRatioMin=d.face_height_ratio_min, faceHeightRatioMax=d.face_height_ratio_max)
         for c in JSONSpecRegistry().get_all()
         for d in c.documents
+        if (c.code, d.type) not in ADDED
     ]
     assert len(actual) == len(expected)
     for current, frozen in zip(actual, expected):
